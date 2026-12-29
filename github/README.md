@@ -9,6 +9,7 @@ working with GitHub Container Registry, and more.
 - [GitHub CLI](https://cli.github.com) installed
 - [Docker](https://www.docker.com) installed (for GHCR tasks)
 - [jq](https://stedolan.github.io/jq/) installed (for JSON processing)
+- [antsibull-changelog](https://github.com/ansible-community/antsibull-changelog) installed (for `create-release` in repositories using a `.rst` changelog)
 - Task installed (`brew install go-task/tap/go-task`)
 
 ## 🎯 Available Tasks
@@ -39,11 +40,25 @@ task check-gh-cli
 
 Creates a GitHub release using a changelog file or auto-generated notes.
 
+When `CHANGELOG_FILE` is a `.rst` file (including the default
+`changelogs/CHANGELOG.rst`) and `changelogs/config.yaml` is present, the task
+uses `antsibull-changelog` to render Markdown notes for only `NEXT_VERSION`
+into a temporary file, passes that file to `gh release create`, and removes the
+temporary file afterward without writing into the repository.
+
+Raw reStructuredText is never uploaded to GitHub Releases. If `CHANGELOG_FILE`
+is a `.rst` file and `changelogs/config.yaml` is missing, `antsibull-changelog`
+is not installed, or `NEXT_VERSION` has no entry in the changelog, the task
+fails before creating a release. Non-`.rst` changelog files (such as
+`CHANGELOG.md`) are passed directly to `gh release create -F`, and repositories
+without `CHANGELOG_FILE` or with `AUTO_NOTES` set use
+`gh release create --generate-notes`.
+
 ```bash
-# Using changelog file (default: changelogs/CHANGELOG.rst)
+# Using antsibull-changelog RST changelog (default: changelogs/CHANGELOG.rst)
 task create-release NEXT_VERSION=1.0.0
 
-# Using custom changelog file
+# Using custom Markdown changelog file
 task create-release NEXT_VERSION=1.0.0 CHANGELOG_FILE=CHANGELOG.md
 
 # Force auto-generated notes
@@ -52,7 +67,8 @@ task create-release NEXT_VERSION=1.0.0 AUTO_NOTES=true
 
 Required variables:
 
-- `NEXT_VERSION`: Version number for the release
+- `NEXT_VERSION`: Version number for the release (must match the version key in
+  `changelogs/changelog.yaml`, e.g. `1.0.0`, when using `antsibull-changelog`)
 
 Optional variables:
 
@@ -335,8 +351,7 @@ tasks:
 - All tasks have appropriate error handling and validation
 - The `pr-merge` task is for interactive merging of your current branch's PR
   with CI check validation and cleanup
-- Release tasks will use a changelog file if it exists, otherwise will generate
-  notes automatically
+- See [create-release](#create-release) for how release notes are chosen
 - The `sync-submodules` task is idempotent and can be run multiple times without
   issues
 - The `pull-git-repos` task skips repositories with uncommitted changes
