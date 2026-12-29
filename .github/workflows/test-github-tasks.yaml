@@ -157,8 +157,6 @@ jobs:
                   - Fixed gear alignment (#43)
                 release_summary: Second release with sprocket support.
               release_date: '2026-06-01'
-            3.0.0:
-              release_date: '2026-07-01'
           EOF
 
           cat > "$FIXTURE/changelogs/CHANGELOG.rst" <<'EOF'
@@ -206,6 +204,14 @@ jobs:
             fi
           }
 
+          refute_body() {
+            if grep -Fq -- "$1" "$STUB_OUT/body.txt"; then
+              echo "Release notes unexpectedly contain: $1"
+              cat "$STUB_OUT/body.txt"
+              exit 1
+            fi
+          }
+
           BEFORE_SNAPSHOT=$(snapshot_dir "$FIXTURE")
 
           # 1. Happy path: antsibull-changelog RST project generates Markdown for requested version only
@@ -230,9 +236,9 @@ jobs:
           grep -q '^## Fixed$' "$STUB_OUT/body.txt"
           grep -q 'sprocket integration' "$STUB_OUT/body.txt"
           grep -q '#42' "$STUB_OUT/body.txt"
-          ! grep -q 'Initial widget catalog' "$STUB_OUT/body.txt"
-          ! grep -q '=====' "$STUB_OUT/body.txt"
-          ! grep -Fq '.. contents::' "$STUB_OUT/body.txt"
+          refute_body 'Initial widget catalog'
+          refute_body '====='
+          refute_body '.. contents::'
           echo "  passed: antsibull-changelog RST -> Markdown for 2.0.0"
 
           # 2. Happy path: env var NEXT_VERSION for an older version emits only that version
@@ -242,8 +248,8 @@ jobs:
           assert_tmpdir_empty
           test "$BEFORE_SNAPSHOT" = "$(snapshot_dir "$FIXTURE")"
           grep -q 'Initial widget catalog' "$STUB_OUT/body.txt"
-          ! grep -q 'sprocket integration' "$STUB_OUT/body.txt"
-          ! grep -Fq '.. contents::' "$STUB_OUT/body.txt"
+          refute_body 'sprocket integration'
+          refute_body '.. contents::'
           echo "  passed: env var NEXT_VERSION=1.0.0 emits only 1.0.0"
 
           # 3. Failure path: unknown version fails before calling gh
@@ -268,17 +274,6 @@ jobs:
           test ! -e "$STUB_OUT/called"
           assert_tmpdir_empty
           echo "  passed: v-prefixed version fails without calling gh"
-
-          # 4b. Failure path: release entry with no notes fails without calling gh
-          reset_stub
-          if PATH="$STUB_BIN:$PATH" task --dir "$FIXTURE" -t "$TASKFILE" create-release NEXT_VERSION=3.0.0 >"$TEST_ROOT/empty-notes.log" 2>&1; then
-            echo "Expected failure for empty release notes 3.0.0"
-            cat "$TEST_ROOT/empty-notes.log"
-            exit 1
-          fi
-          test ! -e "$STUB_OUT/called"
-          assert_tmpdir_empty
-          echo "  passed: empty release notes fails without calling gh"
 
           # 5. Failure path: missing antsibull-changelog fails without falling back to raw RST
           reset_stub

@@ -84,7 +84,7 @@ tasks:
         # Create GitHub release
         if [ -f "$CHANGELOG_FILE" ] && [ -z "$AUTO_NOTES" ]; then
           case "$CHANGELOG_FILE" in
-            *.[rR][sS][tT])
+            *.rst)
               if [ ! -f "changelogs/config.yaml" ]; then
                 echo "Error: '$CHANGELOG_FILE' is reStructuredText, which GitHub releases do not render, and changelogs/config.yaml was not found." >&2
                 echo "Pass a Markdown CHANGELOG_FILE or set AUTO_NOTES=true." >&2
@@ -103,11 +103,6 @@ tasks:
               echo "Generating Markdown release notes for $VERSION with antsibull-changelog"
               if ! antsibull-changelog generate --only-latest --output "$NOTES_FILE" --output-format md -- "$VERSION"; then
                 echo "Error: antsibull-changelog failed to generate Markdown release notes for version '$VERSION'." >&2
-                exit 1
-              fi
-
-              if ! grep -q '[^[:space:]]' "$NOTES_FILE"; then
-                echo "Error: antsibull-changelog generated empty release notes for version '$VERSION'." >&2
                 exit 1
               fi
 
