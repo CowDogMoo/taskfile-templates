@@ -19,6 +19,7 @@ on:
 env:
   TASK_VERSION: 3.38.0
   TASK_X_REMOTE_TASKFILES: 1
+  PYTHON_VERSION: 3.14.11
 
 permissions:
   contents: read
@@ -35,6 +36,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install antsibull-changelog
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install antsibull-changelog
 
       - name: Setup go-task
         uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
@@ -73,10 +84,273 @@ jobs:
           task -t Taskfile.yaml recent-projects SEARCH_PATH=$GITHUB_WORKSPACE MAX_DEPTH=2 LIMIT=3
           echo "github:recent-projects passed"
 
+      - name: Test github:create-release
+        run: |
+          set -euo pipefail
+
+          TEST_ROOT=$(mktemp -d)
+          trap 'rm -rf "$TEST_ROOT"' EXIT
+
+          STUB_BIN="$TEST_ROOT/bin"
+          STUB_OUT="$TEST_ROOT/stub-out"
+          TEST_TMPDIR="$TEST_ROOT/tmp"
+          FIXTURE="$TEST_ROOT/acme-widgets"
+          mkdir -p "$STUB_BIN" "$STUB_OUT" "$TEST_TMPDIR" "$FIXTURE/changelogs"
+
+          cat > "$STUB_BIN/gh" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          touch "$STUB_OUT/called"
+          printf '%s\n' "$@" > "$STUB_OUT/args.txt"
+          prev=""
+          for arg in "$@"; do
+            if [ "$prev" = "-F" ]; then
+              printf '%s' "$arg" > "$STUB_OUT/notes_path.txt"
+              cp "$arg" "$STUB_OUT/body.txt"
+            fi
+            prev="$arg"
+          done
+          EOF
+          chmod +x "$STUB_BIN/gh"
+
+          cat > "$FIXTURE/galaxy.yml" <<'EOF'
+          namespace: acme
+          name: widgets
+          version: 2.0.0
+          readme: README.md
+          authors:
+            - Example Author
+          description: Example collection for release notes testing
+          license_file: LICENSE
+          dependencies: {}
+          EOF
+
+          cat > "$FIXTURE/changelogs/config.yaml" <<'EOF'
+          ---
+          changelog_filename_template: CHANGELOG.rst
+          changelog_filename_version_depth: 3
+          changes_file: changelog.yaml
+          changes_format: combined
+          new_plugins_after_name: removed_features
+          sections:
+            - ["added", "Added"]
+            - ["changed", "Changed"]
+            - ["removed", "Removed"]
+            - ["fixed", "Fixed"]
+          title: Acme Widgets Ansible Collection
+          EOF
+
+          cat > "$FIXTURE/changelogs/changelog.yaml" <<'EOF'
+          ancestor: null
+          releases:
+            1.0.0:
+              changes:
+                added:
+                  - Initial widget catalog (#1)
+                release_summary: Initial release of Acme Widgets.
+              release_date: '2026-01-01'
+            2.0.0:
+              changes:
+                added:
+                  - Added sprocket integration (#42)
+                fixed:
+                  - Fixed gear alignment (#43)
+                release_summary: Second release with sprocket support.
+              release_date: '2026-06-01'
+            3.0.0:
+              release_date: '2026-07-01'
+          EOF
+
+          cat > "$FIXTURE/changelogs/CHANGELOG.rst" <<'EOF'
+          =============================================
+          Acme Widgets Ansible Collection Release Notes
+          =============================================
+
+          .. contents:: Topics
+
+          v2.0.0
+          ======
+
+          Release Summary
+          ---------------
+
+          Second release with sprocket support.
+
+          v1.0.0
+          ======
+
+          Release Summary
+          ---------------
+
+          Initial release of Acme Widgets.
+          EOF
+
+          TASKFILE="$GITHUB_WORKSPACE/github/Taskfile.yaml"
+          export STUB_OUT
+          export TMPDIR="$TEST_TMPDIR"
+
+          snapshot_dir() {
+            (cd "$1" && find . -type f | sort | xargs sha256sum)
+          }
+
+          reset_stub() {
+            rm -rf "$STUB_OUT"
+            mkdir -p "$STUB_OUT"
+          }
+
+          assert_tmpdir_empty() {
+            if [ -n "$(ls -A "$TEST_TMPDIR")" ]; then
+              echo "Expected TMPDIR to be empty, found:"
+              ls -la "$TEST_TMPDIR"
+              exit 1
+            fi
+          }
+
+          BEFORE_SNAPSHOT=$(snapshot_dir "$FIXTURE")
+
+          # 1. Happy path: antsibull-changelog RST project generates Markdown for requested version only
+          reset_stub
+          PATH="$STUB_BIN:$PATH" task --dir "$FIXTURE" -t "$TASKFILE" create-release NEXT_VERSION=2.0.0
+          test -f "$STUB_OUT/called"
+          NOTES_PATH=$(cat "$STUB_OUT/notes_path.txt")
+          EXPECTED_ARGS=$(printf 'release\ncreate\n2.0.0\n-F\n%s\n' "$NOTES_PATH")
+          test "$(cat "$STUB_OUT/args.txt")" = "$EXPECTED_ARGS"
+          test ! -e "$NOTES_PATH"
+          case "$NOTES_PATH" in
+            "$FIXTURE"/*)
+              echo "Temporary notes file was created inside caller repo: $NOTES_PATH"
+              exit 1
+              ;;
+          esac
+          assert_tmpdir_empty
+          test "$BEFORE_SNAPSHOT" = "$(snapshot_dir "$FIXTURE")"
+
+          grep -q '^## Release Summary$' "$STUB_OUT/body.txt"
+          grep -q '^## Added$' "$STUB_OUT/body.txt"
+          grep -q '^## Fixed$' "$STUB_OUT/body.txt"
+          grep -q 'sprocket integration' "$STUB_OUT/body.txt"
+          grep -q '#42' "$STUB_OUT/body.txt"
+          ! grep -q 'Initial widget catalog' "$STUB_OUT/body.txt"
+          ! grep -q '=====' "$STUB_OUT/body.txt"
+          ! grep -Fq '.. contents::' "$STUB_OUT/body.txt"
+          echo "  passed: antsibull-changelog RST -> Markdown for 2.0.0"
+
+          # 2. Happy path: env var NEXT_VERSION for an older version emits only that version
+          reset_stub
+          PATH="$STUB_BIN:$PATH" NEXT_VERSION=1.0.0 task --dir "$FIXTURE" -t "$TASKFILE" create-release
+          test -f "$STUB_OUT/called"
+          assert_tmpdir_empty
+          test "$BEFORE_SNAPSHOT" = "$(snapshot_dir "$FIXTURE")"
+          grep -q 'Initial widget catalog' "$STUB_OUT/body.txt"
+          ! grep -q 'sprocket integration' "$STUB_OUT/body.txt"
+          ! grep -Fq '.. contents::' "$STUB_OUT/body.txt"
+          echo "  passed: env var NEXT_VERSION=1.0.0 emits only 1.0.0"
+
+          # 3. Failure path: unknown version fails before calling gh
+          reset_stub
+          if PATH="$STUB_BIN:$PATH" task --dir "$FIXTURE" -t "$TASKFILE" create-release NEXT_VERSION=9.9.9 >"$TEST_ROOT/unknown.log" 2>&1; then
+            echo "Expected failure for unknown version 9.9.9"
+            cat "$TEST_ROOT/unknown.log"
+            exit 1
+          fi
+          test ! -e "$STUB_OUT/called"
+          assert_tmpdir_empty
+          test "$BEFORE_SNAPSHOT" = "$(snapshot_dir "$FIXTURE")"
+          echo "  passed: unknown version fails without calling gh"
+
+          # 4. Failure path: v-prefixed version rejected without calling gh
+          reset_stub
+          if PATH="$STUB_BIN:$PATH" task --dir "$FIXTURE" -t "$TASKFILE" create-release NEXT_VERSION=v2.0.0 >"$TEST_ROOT/vprefix.log" 2>&1; then
+            echo "Expected failure for v-prefixed version v2.0.0"
+            cat "$TEST_ROOT/vprefix.log"
+            exit 1
+          fi
+          test ! -e "$STUB_OUT/called"
+          assert_tmpdir_empty
+          echo "  passed: v-prefixed version fails without calling gh"
+
+          # 4b. Failure path: release entry with no notes fails without calling gh
+          reset_stub
+          if PATH="$STUB_BIN:$PATH" task --dir "$FIXTURE" -t "$TASKFILE" create-release NEXT_VERSION=3.0.0 >"$TEST_ROOT/empty-notes.log" 2>&1; then
+            echo "Expected failure for empty release notes 3.0.0"
+            cat "$TEST_ROOT/empty-notes.log"
+            exit 1
+          fi
+          test ! -e "$STUB_OUT/called"
+          assert_tmpdir_empty
+          echo "  passed: empty release notes fails without calling gh"
+
+          # 5. Failure path: missing antsibull-changelog fails without falling back to raw RST
+          reset_stub
+          ln -sf "$(command -v task)" "$STUB_BIN/task"
+          NO_ANTSIBULL_PATH=""
+          IFS=':' read -ra PATH_DIRS <<< "$PATH"
+          for dir in "${PATH_DIRS[@]}"; do
+            if [ -n "$dir" ] && [ ! -x "$dir/antsibull-changelog" ]; then
+              NO_ANTSIBULL_PATH="${NO_ANTSIBULL_PATH:+$NO_ANTSIBULL_PATH:}$dir"
+            fi
+          done
+          if PATH="$STUB_BIN:$NO_ANTSIBULL_PATH" command -v antsibull-changelog >/dev/null 2>&1; then
+            echo "Test setup error: antsibull-changelog still on filtered PATH"
+            exit 1
+          fi
+          if PATH="$STUB_BIN:$NO_ANTSIBULL_PATH" task --dir "$FIXTURE" -t "$TASKFILE" create-release NEXT_VERSION=2.0.0 >"$TEST_ROOT/missing-tool.log" 2>&1; then
+            echo "Expected failure when antsibull-changelog is missing"
+            cat "$TEST_ROOT/missing-tool.log"
+            exit 1
+          fi
+          test ! -e "$STUB_OUT/called"
+          grep -q 'antsibull-changelog' "$TEST_ROOT/missing-tool.log"
+          assert_tmpdir_empty
+          echo "  passed: missing antsibull-changelog fails without calling gh"
+
+          # 6. Failure path: raw RST changelog without changelogs/config.yaml never uploads raw RST
+          RAW_RST_FIXTURE="$TEST_ROOT/raw-rst"
+          mkdir -p "$RAW_RST_FIXTURE/changelogs"
+          cp "$FIXTURE/changelogs/CHANGELOG.rst" "$RAW_RST_FIXTURE/changelogs/CHANGELOG.rst"
+          reset_stub
+          if PATH="$STUB_BIN:$PATH" task --dir "$RAW_RST_FIXTURE" -t "$TASKFILE" create-release NEXT_VERSION=2.0.0 >"$TEST_ROOT/raw-rst.log" 2>&1; then
+            echo "Expected failure for raw RST changelog without changelogs/config.yaml"
+            cat "$TEST_ROOT/raw-rst.log"
+            exit 1
+          fi
+          test ! -e "$STUB_OUT/called"
+          echo "  passed: raw RST without changelogs/config.yaml fails without calling gh"
+
+          # 7. Existing behavior: Markdown CHANGELOG_FILE is passed directly to gh
+          MD_FIXTURE="$TEST_ROOT/md-repo"
+          mkdir -p "$MD_FIXTURE"
+          printf '# Release 2.0.0\n\n- Added widgets\n' > "$MD_FIXTURE/CHANGELOG.md"
+          reset_stub
+          PATH="$STUB_BIN:$PATH" task --dir "$MD_FIXTURE" -t "$TASKFILE" create-release NEXT_VERSION=2.0.0 CHANGELOG_FILE=CHANGELOG.md
+          test -f "$STUB_OUT/called"
+          test "$(cat "$STUB_OUT/notes_path.txt")" = "CHANGELOG.md"
+          grep -q '^# Release 2.0.0$' "$STUB_OUT/body.txt"
+          echo "  passed: Markdown CHANGELOG_FILE passed directly"
+
+          # 8. Existing behavior: AUTO_NOTES uses --generate-notes even in an antsibull-changelog repo
+          reset_stub
+          PATH="$STUB_BIN:$NO_ANTSIBULL_PATH" task --dir "$FIXTURE" -t "$TASKFILE" create-release NEXT_VERSION=2.0.0 AUTO_NOTES=true
+          test -f "$STUB_OUT/called"
+          grep -qx -- '--generate-notes' "$STUB_OUT/args.txt"
+          echo "  passed: AUTO_NOTES uses --generate-notes"
+
+          # 9. Existing behavior: repo with no changelog uses --generate-notes
+          EMPTY_FIXTURE="$TEST_ROOT/no-changelog"
+          mkdir -p "$EMPTY_FIXTURE"
+          reset_stub
+          PATH="$STUB_BIN:$PATH" task --dir "$EMPTY_FIXTURE" -t "$TASKFILE" create-release NEXT_VERSION=2.0.0
+          test -f "$STUB_OUT/called"
+          grep -qx -- '--generate-notes' "$STUB_OUT/args.txt"
+          echo "  passed: repo with no changelog uses --generate-notes"
+
+          echo "github:create-release passed"
+
       - name: Summary
         run: |
           echo "All GitHub tasks tested successfully:"
           echo "  - github:check-gh-cli"
+          echo "  - github:create-release"
           echo "  - github:recent-branches"
           echo "  - github:diff-changes"
           echo "  - github:pull-git-repos"
@@ -84,7 +358,6 @@ jobs:
           echo ""
           echo "Tasks not tested (require credentials/setup):"
           echo "  - github:add-git-submodules (requires gh auth)"
-          echo "  - github:create-release (requires gh auth)"
           echo "  - github:ghcr-* (requires GHCR credentials)"
           echo "  - github:pr-merge (requires gh auth)"
           echo "  - github:remove-git-submodules (requires existing submodules)"

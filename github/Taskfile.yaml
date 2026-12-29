@@ -68,26 +68,63 @@ tasks:
     deps: [check-gh-cli]
     vars:
       CHANGELOG_FILE: '{{.CHANGELOG_FILE | default "changelogs/CHANGELOG.rst"}}'
-      USE_CHANGELOG:
-        sh: '[ -f "{{.CHANGELOG_FILE}}" ] && echo "true" || echo "false"'
+      AUTO_NOTES: '{{.AUTO_NOTES | default ""}}'
     cmds:
       - |
+        VERSION="{{.NEXT_VERSION}}"
+        CHANGELOG_FILE="{{.CHANGELOG_FILE}}"
+        AUTO_NOTES="{{.AUTO_NOTES}}"
+
         # Check if NEXT_VERSION is set
-        if [ -z "$NEXT_VERSION" ]; then
-          echo "'NEXT_VERSION' environment variable not set. Example: NEXT_VERSION=1.0.0"
+        if [ -z "$VERSION" ]; then
+          echo "'NEXT_VERSION' variable not set. Example: NEXT_VERSION=1.0.0" >&2
           exit 1
         fi
 
         # Create GitHub release
-        if [ "{{.USE_CHANGELOG}}" = "true" ] && [ -z "{{.AUTO_NOTES}}" ]; then
-          echo "Creating release $NEXT_VERSION from {{.CHANGELOG_FILE}}"
-          gh release create "$NEXT_VERSION" -F "{{.CHANGELOG_FILE}}"
+        if [ -f "$CHANGELOG_FILE" ] && [ -z "$AUTO_NOTES" ]; then
+          case "$CHANGELOG_FILE" in
+            *.[rR][sS][tT])
+              if [ ! -f "changelogs/config.yaml" ]; then
+                echo "Error: '$CHANGELOG_FILE' is reStructuredText, which GitHub releases do not render, and changelogs/config.yaml was not found." >&2
+                echo "Pass a Markdown CHANGELOG_FILE or set AUTO_NOTES=true." >&2
+                exit 1
+              fi
+
+              if ! command -v antsibull-changelog >/dev/null 2>&1; then
+                echo "Error: 'antsibull-changelog' is required to generate Markdown release notes from '$CHANGELOG_FILE', but was not found on PATH." >&2
+                echo "Install it (for example: pip install antsibull-changelog) before creating the release." >&2
+                exit 1
+              fi
+
+              NOTES_FILE=$(mktemp)
+              trap 'rm -f "$NOTES_FILE"' EXIT
+
+              echo "Generating Markdown release notes for $VERSION with antsibull-changelog"
+              if ! antsibull-changelog generate --only-latest --output "$NOTES_FILE" --output-format md -- "$VERSION"; then
+                echo "Error: antsibull-changelog failed to generate Markdown release notes for version '$VERSION'." >&2
+                exit 1
+              fi
+
+              if ! grep -q '[^[:space:]]' "$NOTES_FILE"; then
+                echo "Error: antsibull-changelog generated empty release notes for version '$VERSION'." >&2
+                exit 1
+              fi
+
+              echo "Creating release $VERSION with generated Markdown notes"
+              gh release create "$VERSION" -F "$NOTES_FILE"
+              ;;
+            *)
+              echo "Creating release $VERSION from $CHANGELOG_FILE"
+              gh release create "$VERSION" -F "$CHANGELOG_FILE"
+              ;;
+          esac
         else
-          echo "Creating release $NEXT_VERSION with generated notes"
-          gh release create "$NEXT_VERSION" --generate-notes
+          echo "Creating release $VERSION with generated notes"
+          gh release create "$VERSION" --generate-notes
         fi
     requires:
-      vars: ['NEXT_VERSION']
+      vars: ["NEXT_VERSION"]
     silent: true
 
   diff-changes:
