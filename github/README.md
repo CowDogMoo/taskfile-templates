@@ -351,8 +351,7 @@ tasks:
 - All tasks have appropriate error handling and validation
 - The `pr-merge` task is for interactive merging of your current branch's PR
   with CI check validation and cleanup
-- Release tasks will use a changelog file if it exists, otherwise will generate
-  notes automatically
+- See [create-release](#create-release) for how release notes are chosen
 - The `sync-submodules` task is idempotent and can be run multiple times without
   issues
 - The `pull-git-repos` task skips repositories with uncommitted changes

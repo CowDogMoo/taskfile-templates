@@ -41,7 +41,7 @@ tasks:
         git submodule update --init --recursive
         git submodule sync --recursive
     requires:
-      vars: ['ORG', 'REGEXP']
+      vars: ["ORG", "REGEXP"]
     silent: false
 
   check-gh-cli:
@@ -160,7 +160,7 @@ tasks:
           fi
         fi
     requires:
-      vars: ['BASE_BRANCH']
+      vars: ["BASE_BRANCH"]
     silent: true
 
   ghcr-check-auth:
@@ -224,15 +224,15 @@ tasks:
     desc: Pull and tag Docker image from registry
     vars:
       # Allow override of registry settings
-      REGISTRY: '{{.REGISTRY | default .GHCR_REGISTRY}}'
-      NAMESPACE: '{{.NAMESPACE | default .GHCR_NAMESPACE}}'
-      TAG: '{{.TAG | default .IMAGE_TAG}}'
+      REGISTRY: "{{.REGISTRY | default .GHCR_REGISTRY}}"
+      NAMESPACE: "{{.NAMESPACE | default .GHCR_NAMESPACE}}"
+      TAG: "{{.TAG | default .IMAGE_TAG}}"
       # Build full image path
       REMOTE_IMAGE: '{{.REMOTE_IMAGE | default (printf "%s/%s/%s:%s" .REGISTRY .NAMESPACE .IMAGE .TAG)}}'
-      LOCAL_IMAGE: '{{.LOCAL_IMAGE | default .IMAGE}}'
-      LOCAL_TAG: '{{.LOCAL_TAG | default .TAG}}'
+      LOCAL_IMAGE: "{{.LOCAL_IMAGE | default .IMAGE}}"
+      LOCAL_TAG: "{{.LOCAL_TAG | default .TAG}}"
     requires:
-      vars: ['IMAGE']
+      vars: ["IMAGE"]
     cmds:
       - |
         echo "Pulling image: {{.REMOTE_IMAGE}}"
@@ -255,17 +255,17 @@ tasks:
     desc: Tag and push Docker image to registry
     vars:
       # Allow override of registry settings
-      REGISTRY: '{{.REGISTRY | default .GHCR_REGISTRY}}'
-      NAMESPACE: '{{.NAMESPACE | default .GHCR_NAMESPACE}}'
-      TAG: '{{.TAG | default .IMAGE_TAG}}'
+      REGISTRY: "{{.REGISTRY | default .GHCR_REGISTRY}}"
+      NAMESPACE: "{{.NAMESPACE | default .GHCR_NAMESPACE}}"
+      TAG: "{{.TAG | default .IMAGE_TAG}}"
       # Build full image path
       REMOTE_IMAGE: '{{.REMOTE_IMAGE | default (printf "%s/%s/%s:%s" .REGISTRY .NAMESPACE .IMAGE .TAG)}}'
-      LOCAL_IMAGE: '{{.LOCAL_IMAGE | default .IMAGE}}'
+      LOCAL_IMAGE: "{{.LOCAL_IMAGE | default .IMAGE}}"
       LOCAL_TAG: '{{.LOCAL_TAG | default "latest"}}'
       # Additional tags to push (comma-separated)
       ADDITIONAL_TAGS: '{{.ADDITIONAL_TAGS | default ""}}'
     requires:
-      vars: ['IMAGE']
+      vars: ["IMAGE"]
     deps: [ghcr-login]
     cmds:
       - |
@@ -430,7 +430,7 @@ tasks:
 
         echo "Submodule removal complete"
     requires:
-      vars: ['TARGET_DIR', 'REGEXP']
+      vars: ["TARGET_DIR", "REGEXP"]
     silent: true
 
   recent-branches:
